@@ -17,7 +17,8 @@
                 "StatusCheck": "INPUT_STATUSCHECK",
                 "StatusCheckName": "INPUT_STATUSCHECKNAME",
                 "StatusCheckGenre": "INPUT_STATUSCHECKGENRE",
-                "ScopeToPullRequest": "INPUT_SCOPETOPULLREQUEST"
+                "ScopeToPullRequest": "INPUT_SCOPETOPULLREQUEST",
+                "PAT": "INPUT_PAT"
             }
         },
         "Node20_1": {
@@ -30,7 +31,8 @@
                 "StatusCheck": "INPUT_STATUSCHECK",
                 "StatusCheckName": "INPUT_STATUSCHECKNAME",
                 "StatusCheckGenre": "INPUT_STATUSCHECKGENRE",
-                "ScopeToPullRequest": "INPUT_SCOPETOPULLREQUEST"
+                "ScopeToPullRequest": "INPUT_SCOPETOPULLREQUEST",
+                "PAT": "INPUT_PAT"
             }
         }
     },
@@ -98,6 +100,14 @@
             "defaultValue": "false",
             "required": false,
             "helpMarkDown": "When checked, the task only considers failures for files in the pull request. E.g., only add comments to files on the PR and fail only for failures for comments in the PR."
+        },
+        {
+            "name": "PAT",
+            "type": "string",
+            "label": "Personal Access Token",
+            "defaultValue": "",
+            "required": false,
+            "helpMarkDown": "Personal Access Token for authenticating with the Git provider. Required for GitHub-hosted repositories. For Azure DevOps repos, the System.AccessToken is used by default."
         }
     ]
 }

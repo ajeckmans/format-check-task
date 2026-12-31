@@ -15,6 +15,7 @@ import * as gi from "azure-devops-node-api/interfaces/GitInterfaces";
 import {Settings} from "../types/settings";
 import {beforeEach, describe, expect, it} from '@jest/globals';
 import {randomUUID} from 'crypto';
+import {GitProviderType} from "../types/git-provider";
 
 describe('PullRequestService', () => {
     let mockGitApi: jest.Mocked<IGitApi>;
@@ -34,6 +35,7 @@ describe('PullRequestService', () => {
 
         settings = {
             Environment: {
+                providerType: GitProviderType.AzureDevOps,
                 orgUrl: 'https://mockOrgUrl/',
                 repoId: 'mockRepoId',
                 projectId: 'mockProjectId',
@@ -196,6 +198,7 @@ describe('getPullRequestService function', () => {
     beforeEach(() => {
         settings = {
             Environment: {
+                providerType: GitProviderType.AzureDevOps,
                 orgUrl: 'mockOrgUrl',
                 repoId: 'mockRepoId',
                 projectId: 'mockProjectId',

@@ -4,6 +4,7 @@ import {Settings} from "../types/settings";
 import {BaseGitApiService} from "./base-git-api-service";
 import {IGitApi} from "azure-devops-node-api/GitApi";
 import {randomUUID} from "crypto";
+import {GitProviderType} from "../types/git-provider";
 
 // Explicitly cast to jest.Mock
 const MockedWebApi = azdev.WebApi as unknown as jest.Mock;
@@ -17,6 +18,7 @@ describe('BaseGitApiService', () => {
     beforeEach(() => {
         mockSettings = {
             Environment: {
+                providerType: GitProviderType.AzureDevOps,
                 orgUrl: 'mockOrgUrl',
                 repoId: 'mockRepoId',
                 projectId: 'mockProjectId',

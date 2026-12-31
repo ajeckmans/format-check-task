@@ -3,51 +3,43 @@ jest.mock('child_process');
 jest.mock('process');
 jest.mock('console', () => ({
     error: jest.fn(),
+    log: jest.fn(),
+    warn: jest.fn(),
 }));
 
-jest.mock('node-fetch', () => jest.fn(() => Promise.resolve({
-    json: async () => ({
-        changes: [
-            {
-                changeType: gi.VersionControlChangeType.Edit,
-                item: {
-                    path: "somefile.ts",
-                    commitId: "commit123"
-                },
-                changes: [
-                    {
-                        addedLines: [{ lineNumber: 10 }, { lineNumber: 11 }],
-                        removedLines: [{ lineNumber: 5 }]
-                    }
-                ]
-            }
-        ]
-    }),
-})));
-
-
-import * as gi from 'azure-devops-node-api/interfaces/GitInterfaces';
-import { beforeEach, describe, expect, it } from '@jest/globals';
-import { PullRequestService } from './services/pull-request-service';
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { PullRequestFileChange } from './types/pull-request-file-change';
 import { getChangedFilesInPR, runFormatCheck } from "./format-check";
 import { Settings } from './types/settings';
-import { BaseGitApiService } from './services/base-git-api-service';
-import { IGitApi } from 'azure-devops-node-api/GitApi';
+import { GitProviderType, IGitProvider, PrChangeType, PrStatusState, PrThreadStatus, PrCommentThread, PrFileChange } from './types/git-provider';
 import fs from "fs";
 import { randomUUID } from 'crypto';
 import { FormatReports } from './types/format-report';
 import * as child_process from "child_process";
+import { VersionControlChangeType } from 'azure-devops-node-api/interfaces/GitInterfaces';
+
+// Mock the git-provider-factory
+jest.mock('./services/git-provider-factory', () => ({
+    getGitProvider: jest.fn()
+}));
+
+import { getGitProvider } from './services/git-provider-factory';
 
 describe('getChangedFilesInPR', () => {
-    // mock PullRequestService
-    const pullRequestServiceMock = {
-        getPullRequestChanges: jest.fn()
-    } as any as PullRequestService;
+    // mock IGitProvider
+    const gitProviderMock = {
+        getType: jest.fn().mockReturnValue(GitProviderType.AzureDevOps),
+        getPullRequestChanges: jest.fn(),
+        getThreads: jest.fn(),
+        createThread: jest.fn(),
+        updateThread: jest.fn(),
+        updatePullRequestStatus: jest.fn()
+    } as any as IGitProvider;
 
     const settingsMock = {
         Environment: {
-            sourcesDirectory: "/path/to"
+            sourcesDirectory: "/path/to",
+            providerType: GitProviderType.AzureDevOps
         }
     } as any as Settings;
 
@@ -59,50 +51,41 @@ describe('getChangedFilesInPR', () => {
     });
 
     it('should return the list of changed files in a PR', async () => {
-
         // Arrange
-        const changesListMock = [
+        const changesListMock: PrFileChange[] = [
             {
-                changeType: gi.VersionControlChangeType.Edit,
-                item: {
-                    path: 'path/to/test.ts',
-                    commitId: 'commit123'
-                }
+                filePath: 'path/to/test.ts',
+                commitId: 'commit123',
+                changeType: PrChangeType.Edit,
+                lineChanges: []
             }
         ];
 
-        (pullRequestServiceMock.getPullRequestChanges as jest.Mock).mockReturnValue(changesListMock);
+        (gitProviderMock.getPullRequestChanges as jest.Mock).mockReturnValue(Promise.resolve(changesListMock));
 
         // Act
-        const result = await getChangedFilesInPR(pullRequestServiceMock, settingsMock);
+        const result = await getChangedFilesInPR(gitProviderMock, settingsMock);
 
         // Assert
         expect(result).toHaveLength(1);
-        expect(result).toEqual([new PullRequestFileChange('path/to/test.ts', 'commit123', gi.VersionControlChangeType.Edit, [])]);
+        expect(result).toEqual([new PullRequestFileChange('path/to/test.ts', 'commit123', VersionControlChangeType.Edit, [])]);
     });
 
     it('should extract line changes from pull request changes', async () => {
         // Arrange
-        const changesListMock = [
+        const changesListMock: PrFileChange[] = [
             {
-                changeType: gi.VersionControlChangeType.Edit,
-                item: {
-                    path: 'path/to/test.ts',
-                    commitId: 'commit123'
-                },
-                changes: [
-                    {
-                        addedLines: [{ lineNumber: 10 }, { lineNumber: 11 }],
-                        removedLines: [{ lineNumber: 5 }]
-                    }
-                ]
+                filePath: 'path/to/test.ts',
+                commitId: 'commit123',
+                changeType: PrChangeType.Edit,
+                lineChanges: [5, 10, 11]
             }
         ];
 
-        (pullRequestServiceMock.getPullRequestChanges as jest.Mock).mockReturnValue(changesListMock);
+        (gitProviderMock.getPullRequestChanges as jest.Mock).mockReturnValue(Promise.resolve(changesListMock));
 
         // Act
-        const result = await getChangedFilesInPR(pullRequestServiceMock, settingsMock);
+        const result = await getChangedFilesInPR(gitProviderMock, settingsMock);
 
         // Assert
         expect(result).toHaveLength(1);
@@ -113,20 +96,19 @@ describe('getChangedFilesInPR', () => {
 
     it('should console warn if a change does not have a path', async () => {
         // Arrange
-        const changesListMock = [
+        const changesListMock: PrFileChange[] = [
             {
-                changeType: gi.VersionControlChangeType.Edit,
-                item: {
-                    path: undefined,
-                    commitId: 'commit123'
-                }
+                filePath: undefined as any,
+                commitId: 'commit123',
+                changeType: PrChangeType.Edit,
+                lineChanges: []
             }
         ];
 
-        (pullRequestServiceMock.getPullRequestChanges as jest.Mock).mockReturnValue(changesListMock);
+        (gitProviderMock.getPullRequestChanges as jest.Mock).mockReturnValue(Promise.resolve(changesListMock));
 
         // Act
-        await getChangedFilesInPR(pullRequestServiceMock, settingsMock);
+        await getChangedFilesInPR(gitProviderMock, settingsMock);
 
         // Assert
         expect(console.warn).toHaveBeenCalledWith("Warning: File path is undefined for commit id commit123");
@@ -134,9 +116,10 @@ describe('getChangedFilesInPR', () => {
 });
 
 describe('runFormatCheck', () => {
-    let mockGitApi: jest.Mocked<IGitApi>;
+    let mockGitProvider: jest.Mocked<IGitProvider>;
     const mockSettings = {
         Environment: {
+            providerType: GitProviderType.AzureDevOps,
             orgUrl: "https://some-url/",
             repoId: "rrrrr",
             projectId: "ppppp",
@@ -156,27 +139,27 @@ describe('runFormatCheck', () => {
             failOnFormattingErrors: false,
             solutionPath: 'test',
             includePath: 'test',
-            excludePath: 'test'
+            excludePath: 'test',
+            token: 'some-token-secret'
         }
     } as Settings;
 
     beforeEach(() => {
         jest.resetAllMocks();
 
-        mockGitApi = {
-            updatePullRequest: jest.fn(),
-            getPullRequestIterations: jest.fn(),
-            getPullRequest: jest.fn(),
-            getPullRequestById: jest.fn(),
-            createPullRequestStatus: jest.fn(),
+        mockGitProvider = {
+            getType: jest.fn().mockReturnValue(GitProviderType.AzureDevOps),
+            getPullRequestChanges: jest.fn(),
             getThreads: jest.fn(),
             createThread: jest.fn(),
-            updateThread: jest.fn()
-        } as unknown as jest.Mocked<IGitApi>;
+            updateThread: jest.fn(),
+            updatePullRequestStatus: jest.fn()
+        } as unknown as jest.Mocked<IGitProvider>;
+
+        (getGitProvider as jest.Mock).mockReturnValue(Promise.resolve(mockGitProvider));
     });
 
     it('should update PullRequest status and return false if there are format errors', async () => {
-        jest.spyOn(BaseGitApiService, 'getGitApi').mockReturnValue(Promise.resolve(mockGitApi));
         (fs.existsSync as jest.Mock).mockReturnValue(true); // Mock return value
         (jest.spyOn(child_process, 'execSync') as jest.Mock).mockReturnValue(Buffer.from(''));
 
@@ -219,101 +202,53 @@ describe('runFormatCheck', () => {
         (fs.unlinkSync as jest.Mock).mockImplementation(() => { });
         (fs.existsSync as jest.Mock).mockImplementation(() => true);
 
-
-        (mockGitApi.updatePullRequest as jest.Mock).mockImplementation(jest.fn());
-        (mockGitApi.getPullRequestIterations as jest.Mock).mockReturnValueOnce([
+        const mockPrChanges: PrFileChange[] = [
             {
-                id: 1,
-                description: 'Initial commit',
-                author: {
-                    displayName: 'Mock Author',
-                    id: 'mock_author_123',
-                },
-                updatedAt: new Date()
+                filePath: "/somefile.ts",
+                commitId: randomUUID(),
+                changeType: PrChangeType.Edit,
+                lineChanges: [10, 11, 5]
             }
-        ]);
+        ];
 
-        (mockGitApi.getPullRequestIterations as jest.Mock).mockReturnValueOnce([
+        (mockGitProvider.getPullRequestChanges as jest.Mock).mockReturnValue(Promise.resolve(mockPrChanges));
+
+        const mockThreads: PrCommentThread[] = [
             {
-                id: 1,
-                description: 'Initial commit',
-                author: {
-                    displayName: 'Mock Author',
-                    id: 'mock_author_123',
-                },
-                updatedAt: new Date()
-            }
-        ]);
-
-        (mockGitApi.getPullRequestById as jest.Mock).mockReturnValue(Promise.resolve({
-            status: 'active',
-            createdBy: {
-                displayName: 'Test User',
-                id: 'test_user_123',
-            },
-            creationDate: new Date()
-        }));
-
-        let mockGitCommitDiffs = {
-            changes: [
-                {
-                    changeType: gi.VersionControlChangeType.Edit,
-                    item: {
-                        path: "/somefile.ts",
-                        commitId: randomUUID()
-                    } as gi.GitItem,
-                    changes: [
-                            {
-                                addedLines: [{ lineNumber: 10 }, { lineNumber: 11 }],
-                                removedLines: [{ lineNumber: 5 }]
-                            }
-                        ]
-                }
-            ]
-        } as any;
-
-        jest.spyOn(globalThis, 'fetch').mockResolvedValue({
-            ok: true,
-            status: 200,
-            json: () => Promise.resolve(mockGitCommitDiffs),
-            headers: new Headers({ 'Content-Type': 'application/json' })
-        } as unknown as Response);
-
-        (mockGitApi.getThreads as jest.Mock).mockReturnValue(Promise.resolve([
-            {
-                id: 1,
+                id: "1",
                 comments: [
                     {
                         content: '[DotNetFormatTask][Automated] Test comment',
                     }
-                ]
+                ],
+                status: PrThreadStatus.Active
             }
-        ]));
+        ];
 
+        (mockGitProvider.getThreads as jest.Mock).mockReturnValue(Promise.resolve(mockThreads));
+        (mockGitProvider.createThread as jest.Mock).mockReturnValue(Promise.resolve({} as PrCommentThread));
+        (mockGitProvider.updateThread as jest.Mock).mockReturnValue(Promise.resolve());
+        (mockGitProvider.updatePullRequestStatus as jest.Mock).mockReturnValue(Promise.resolve());
 
         expect(await runFormatCheck(mockSettings)).toEqual(false);
 
-        if (mockGitApi.createThread.mock.calls.length > 0) {
-            const firstArg = mockGitApi.createThread.mock.calls[0][0];
+        if ((mockGitProvider.createThread as jest.Mock).mock.calls.length > 0) {
+            const firstArg = (mockGitProvider.createThread as jest.Mock).mock.calls[0][0] as any;
 
             // expect the first call to be for '/src/somefile.ts'
             expect(firstArg).toMatchObject({
-                threadContext: expect.objectContaining({
-                    filePath: expect.stringContaining('/somefile.ts')
-                })
+                filePath: expect.stringContaining('/somefile.ts')
             });
 
-        // Loop through each call to ensure none of them contain '/src/some-file-not-in-pr.ts'
-            mockGitApi.createThread.mock.calls.forEach(call => {
-                const firstArg = call[0];
+            // Loop through each call to ensure none of them contain '/src/some-file-not-in-pr.ts'
+            (mockGitProvider.createThread as jest.Mock).mock.calls.forEach(call => {
+                const firstArg = call[0] as any;
                 expect(firstArg).not.toMatchObject({
-                    threadContext: expect.objectContaining({
-                        filePath: expect.stringContaining('/src/file-not-in-pr.ts')
-                    })
+                    filePath: expect.stringContaining('/src/file-not-in-pr.ts')
                 });
             });
 
-        // Test that format issues are filtered to only include those in changed lines
+            // Test that format issues are filtered to only include those in changed lines
             const mockReportWithMultipleIssues: FormatReports = [
                 {
                     DocumentId: document,
@@ -339,17 +274,17 @@ describe('runFormatCheck', () => {
             (fs.readFileSync as jest.Mock).mockImplementation(() => JSON.stringify(mockReportWithMultipleIssues));
 
             // Reset mocks
-            mockGitApi.createThread.mockReset();
-            mockGitApi.updateThread.mockReset();
+            (mockGitProvider.createThread as jest.Mock).mockReset();
+            (mockGitProvider.updateThread as jest.Mock).mockReset();
 
             expect(await runFormatCheck(mockSettings)).toEqual(true); // Should return true because there is a formatting error in a changed line
 
             // Verify that only the issue on line 10 (a changed line) was reported
-            expect(mockGitApi.createThread).toHaveBeenCalled();
-            const threadArgs = mockGitApi.createThread.mock.calls[0][0];
+            expect(mockGitProvider.createThread).toHaveBeenCalled();
+            const threadArgs = (mockGitProvider.createThread as jest.Mock).mock.calls[0][0] as any;
             if (threadArgs.comments) {
-                expect(threadArgs.comments[0].content).toContain("LineNumber: 10");
-                expect(threadArgs.comments[0].content).not.toContain("LineNumber: 2");
+                expect(threadArgs.comments[0].content).toContain("line 10");
+                expect(threadArgs.comments[0].content).not.toContain("line 2,");
             }
         }
     });

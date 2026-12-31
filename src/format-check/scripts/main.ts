@@ -1,5 +1,4 @@
 import {runFormatCheck} from "./format-check";
-import {BaseGitApiService} from "./services/base-git-api-service";
 import {getSettings} from "./types/settings";
 import dotenv from "dotenv";
 
@@ -9,8 +8,6 @@ async function main() {
     // Retrieve the settings for the format check task.
     // If the settings indicate that it's not a PR request build, the program will exit.
     const settings = getSettings();
-
-    await BaseGitApiService.init(settings);
 
     const shouldFail = await runFormatCheck(settings);
 

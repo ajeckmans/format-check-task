@@ -1,21 +1,37 @@
-import * as gi from "azure-devops-node-api/interfaces/GitInterfaces";
-
-// Extend the GitChange interface to include the changes property
-interface ExtendedGitChange extends gi.GitChange {
-    changes?: Array<{
-        addedLines?: Array<{ lineNumber: number }>;
-        removedLines?: Array<{ lineNumber: number }>;
-    }>;
-}
-
 import {PullRequestFileChange, PullRequestFileChanges} from './types/pull-request-file-change';
-import {PullRequestService, getPullRequestService} from './services/pull-request-service';
 import {AnnotatedReports} from './types/annotated-report';
 import {FormatCheckRunner} from "./services/format-check-runner";
 import {PathNormalizer} from './utils/path-normalizer';
 import {Settings} from './types/settings';
+import {getGitProvider} from './services/git-provider-factory';
+import {
+    IGitProvider,
+    PrStatusState,
+    PrThreadStatus,
+    PrChangeType,
+    PrCommentThread,
+    PrFileChange
+} from './types/git-provider';
+import {VersionControlChangeType} from "azure-devops-node-api/interfaces/GitInterfaces";
 
 const commentPreamble = '[DotNetFormatTask][Automated]';
+
+/**
+ * Maps provider-agnostic PrChangeType to Azure DevOps VersionControlChangeType
+ * for backward compatibility with AnnotatedReport.
+ */
+function mapToVersionControlChangeType(changeType: PrChangeType): VersionControlChangeType {
+    switch (changeType) {
+        case PrChangeType.Add:
+            return VersionControlChangeType.Add;
+        case PrChangeType.Edit:
+            return VersionControlChangeType.Edit;
+        case PrChangeType.Delete:
+            return VersionControlChangeType.Delete;
+        default:
+            return VersionControlChangeType.None;
+    }
+}
 
 /**
  * The `runFormatCheck` is an asynchronous function that performs a formatting check on certain code files and updates pull request status accordingly.
@@ -33,10 +49,17 @@ const commentPreamble = '[DotNetFormatTask][Automated]';
  * @returns {Promise<boolean>} - Promise resolving to a boolean indicating if the task should fail due to formatting errors.
  */
 async function runFormatCheck(settings: Settings): Promise<boolean> {
-    const pullRequestService = await getPullRequestService(settings);
+    const gitProvider = await getGitProvider(settings);
 
-    if (settings.Parameters.statusCheck) {
-        await pullRequestService.updatePullRequestStatus(gi.GitStatusState.Pending, getStatusDescription);
+    if (settings.Parameters.statusCheck && settings.Parameters.statusCheckContext) {
+        await gitProvider.updatePullRequestStatus(
+            PrStatusState.Pending,
+            getStatusDescription(PrStatusState.Pending),
+            {
+                name: settings.Parameters.statusCheckContext.name,
+                genre: settings.Parameters.statusCheckContext.genre
+            }
+        );
     }
 
     // Initialize and run the format check runner
@@ -53,13 +76,13 @@ async function runFormatCheck(settings: Settings): Promise<boolean> {
             ...r,
             FilePath: new PathNormalizer(settings).normalizeFilePath(r.FilePath),
             commitId: '',
-            changeType: gi.VersionControlChangeType.None
+            changeType: VersionControlChangeType.None
         };
     }) as AnnotatedReports;
 
     if (settings.Parameters.scopeToPullRequest) {
         console.log("Scoping issues to files part of the Pull Request.");
-        let changedInPR = await getChangedFilesInPR(pullRequestService, settings);
+        let changedInPR = await getChangedFilesInPR(gitProvider, settings);
 
         annotatedReports = annotatedReports.map(report => {
             let change = changedInPR.find(c => c.FilePath === report.FilePath);
@@ -93,22 +116,23 @@ async function runFormatCheck(settings: Settings): Promise<boolean> {
 
     // Update the Pull Request comment threads based on the format check reports
     await updatePullRequestThreads(
-        pullRequestService,
+        gitProvider,
         annotatedReports);
 
     // Set final Pull Request status and determine if the task should fail
     return await setPullRequestStatusAndDetermineShouldFailTask(
-        pullRequestService,
+        gitProvider,
         annotatedReports.length > 0,
         settings.Parameters.failOnFormattingErrors,
-        settings.Parameters.statusCheck);
+        settings.Parameters.statusCheck,
+        settings.Parameters.statusCheckContext);
 }
 
 /**
  * The `getChangedFilesInPR` function retrieves
  * all pull request file changes with respect to their commits it handles.
  *
- * @param {PullRequestService} pullRequestUtils - An instance of PullRequestService to interact with Pull Request API
+ * @param {IGitProvider} gitProvider - An instance of IGitProvider to interact with Pull Request API
  * @param {Settings} settings
  * @return {Promise<PullRequestFileChanges>} - Returns a Promise that resolves to an array of file changes.
  * Each record denotes a path, commit id and change type in a file as a result of a commit.
@@ -116,16 +140,16 @@ async function runFormatCheck(settings: Settings): Promise<boolean> {
  * @description
  * Function operates asynchronously, because of the nature of its service calls to GitService and PullRequestService.
  */
-async function getChangedFilesInPR(pullRequestUtils: PullRequestService, settings: Settings): Promise<PullRequestFileChanges> {
+async function getChangedFilesInPR(gitProvider: IGitProvider, settings: Settings): Promise<PullRequestFileChanges> {
     console.log("Getting the PR commits...");
   
-    let pullRequestChanges;
+    let pullRequestChanges: PrFileChange[] | undefined;
     const maxRetries = 3;
     let attempt = 0;
     while (attempt < maxRetries) {
         try {
-            // Due to intermittent issues with Azure DevOps API (ECONNRESET), we implement a retry mechanism
-            pullRequestChanges = await pullRequestUtils.getPullRequestChanges();
+            // Due to intermittent issues with Git APIs, we implement a retry mechanism
+            pullRequestChanges = await gitProvider.getPullRequestChanges();
             break;
         } catch (error) {
             attempt++;
@@ -142,39 +166,20 @@ async function getChangedFilesInPR(pullRequestUtils: PullRequestService, setting
     
     let files: PullRequestFileChanges = [];
 
-    for (const change of pullRequestChanges as ExtendedGitChange[]) {
-        if (change.item!.path == undefined) {
-            console.warn("Warning: File path is undefined for commit id " + change.item?.commitId);
+    for (const change of pullRequestChanges) {
+        if (change.filePath == undefined) {
+            console.warn("Warning: File path is undefined for commit id " + change.commitId);
             continue;
         }
 
-        let normalizedPath = new PathNormalizer(settings).normalizeFilePath(change.item!.path);
+        let normalizedPath = new PathNormalizer(settings).normalizeFilePath(change.filePath);
 
-        // Extract line changes if available
-        let lineChanges: number[] = [];
-        if (change) {
-            // Check if the change has a 'changes' property and handle it
-            if (change.changes && Array.isArray(change.changes)) {
-                for (const fileChange of change.changes) {
-                    if (fileChange.addedLines && Array.isArray(fileChange.addedLines)) {
-                        fileChange.addedLines.forEach((line: any) => {
-                            if (line && line.lineNumber > 0) {
-                                lineChanges.push(line.lineNumber);
-                            }
-                        });
-                    }
-                    if (fileChange.removedLines && Array.isArray(fileChange.removedLines)) {
-                        fileChange.removedLines.forEach((line: any) => {
-                            if (line && line.lineNumber > 0) {
-                                lineChanges.push(line.lineNumber);
-                            }
-                        });
-                    }
-                }
-            }
-        }
-
-        files.push(new PullRequestFileChange(normalizedPath, change.item?.commitId!, change.changeType!, lineChanges));
+        files.push(new PullRequestFileChange(
+            normalizedPath,
+            change.commitId,
+            mapToVersionControlChangeType(change.changeType),
+            change.lineChanges
+        ));
     }
 
     console.log("All changed files considered to be part of this Pull Request: ");
@@ -190,7 +195,7 @@ async function getChangedFilesInPR(pullRequestUtils: PullRequestService, setting
 /**
  * The `updatePullRequestThreads` function updates the pull request comment threads based on given format check reports.
  *
- * @param {PullRequestService} pullRequestService - An instance of PullRequestService to interact with the Pull Request API.
+ * @param {IGitProvider} gitProvider - An instance of IGitProvider to interact with the Pull Request API.
  * @param {AnnotatedReports} reports - AnnotatedReports object containing information about every commit that contains formatting issues.
  *
  * @returns {Promise<void>} - Returns a Promise that will be fulfilled after all the pull request comment threads have been updated.
@@ -202,10 +207,10 @@ async function getChangedFilesInPR(pullRequestUtils: PullRequestService, setting
  * Lastly, it also closes threads for resolved issues.
  */
 async function updatePullRequestThreads(
-    pullRequestService: PullRequestService,
+    gitProvider: IGitProvider,
     reports: AnnotatedReports): Promise<void> {
     console.log("Fetching existing threads.");
-    const existingThreads = await pullRequestService.getThreads();
+    const existingThreads = await gitProvider.getThreads();
     console.log("Completed fetching existing threads.");
 
     let activeIssuesContent: string[] = [];
@@ -216,11 +221,6 @@ async function updatePullRequestThreads(
             activeIssuesContent.push(content);  // Keep track of active issues
             const existingThread = existingThreads.find(thread => thread.comments?.some(comment => comment.content === content));
 
-            const comment = <gi.Comment>{
-                content: content,
-                commentType: gi.CommentType.Text
-            };
-
             if (existingThread) {
                 console.log("Updating existing thread.");
 
@@ -228,35 +228,39 @@ async function updatePullRequestThreads(
                     throw new Error("Existing thread id is not set.");
                 }
 
-                const thread = {
-                    status: gi.CommentThreadStatus.Active,
-                    lastUpdatedTime: new Date()
-                };
-                await pullRequestService.updateThread(thread, existingThread.id);
+                await gitProvider.updateThread(existingThread.id, PrThreadStatus.Active);
             } else {
-                if (report.changeType === gi.VersionControlChangeType.Delete) {
+                if (report.changeType === VersionControlChangeType.Delete) {
                     console.log(`Skipping creating thread for deleted file ${report.FilePath}.`);
                     continue;
                 }
                 
                 console.log(`📝 Creating new thread for file ${report.FilePath}.`);
-                const thread = <gi.GitPullRequestCommentThread>{
-                    comments: [comment],
-                    status: gi.CommentThreadStatus.Active,
-                    threadContext: {
+                const thread: PrCommentThread = {
+                    comments: [{
+                        content: content
+                    }],
+                    status: PrThreadStatus.Active,
+                    filePath: report.FilePath,
+                    lineStart: {
                         filePath: report.FilePath,
-                        rightFileStart: {line: change.LineNumber, offset: change.CharNumber},
-                        rightFileEnd: {line: change.LineNumber, offset: change.CharNumber + 1}
+                        line: change.LineNumber,
+                        offset: change.CharNumber
+                    },
+                    lineEnd: {
+                        filePath: report.FilePath,
+                        line: change.LineNumber,
+                        offset: change.CharNumber + 1
                     }
                 };
-                await pullRequestService.createThread(thread);
+                await gitProvider.createThread(thread);
             }
         }
     }
 
     // Close threads for resolved issues
     await markResolvedThreadsAsClosed(
-        pullRequestService,
+        gitProvider,
         existingThreads,
         activeIssuesContent);
 }
@@ -264,8 +268,8 @@ async function updatePullRequestThreads(
 /**
  * Asynchronously marks threads that were previously marked as resolved now as closed.
  *
- * @param {PullRequestService} pullRequestService - An instance of PullRequestService to interact with the Pull Request API.
- * @param {gi.GitPullRequestCommentThread[]} existingThreads - The current set of existing pull request comment threads.
+ * @param {IGitProvider} gitProvider - An instance of IGitProvider to interact with the Pull Request API.
+ * @param {PrCommentThread[]} existingThreads - The current set of existing pull request comment threads.
  * @param {string[]} activeIssuesContent - The content of comments that have active issues.
  *
  * @description
@@ -274,12 +278,12 @@ async function updatePullRequestThreads(
  * contents of active issues. If a particular threads content does not match, it is considered as resolved and hence marked as closed.
  */
 async function markResolvedThreadsAsClosed(
-    pullRequestService: PullRequestService,
-    existingThreads: gi.GitPullRequestCommentThread[],
+    gitProvider: IGitProvider,
+    existingThreads: PrCommentThread[],
     activeIssuesContent: string[]) {
     for (const existingThread of existingThreads.filter(thread => thread.comments?.some(comment => comment.content?.startsWith(commentPreamble)))) {
-        console.log(`Processing the existing thread for file ${existingThread.threadContext?.filePath}.`);
-        if (existingThread.status === gi.CommentThreadStatus.Closed) {
+        console.log(`Processing the existing thread for file ${existingThread.filePath}.`);
+        if (existingThread.status === PrThreadStatus.Closed) {
             continue;
         }
         const threadContent = existingThread.comments![0]?.content;
@@ -290,26 +294,23 @@ async function markResolvedThreadsAsClosed(
                 throw new Error("Existing thread id is not set.");
             }
 
-            const closedThread = {
-                status: gi.CommentThreadStatus.Closed
-            };
-            await pullRequestService.updateThread(closedThread, existingThread.id);
+            await gitProvider.updateThread(existingThread.id, PrThreadStatus.Closed);
         }
     }
 }
 
 /**
  * Function `getStatusDescription` provides human-reader friendly status messages based on git status state.
- * @param {gi.GitStatusState} status - determines a state of the Git.
+ * @param {PrStatusState} status - determines a state of the Git.
  * @returns {string} - corresponding message to the Git state.
  */
-function getStatusDescription(status: gi.GitStatusState): string {
+function getStatusDescription(status: PrStatusState): string {
     switch (status) {
-        case gi.GitStatusState.Pending:
+        case PrStatusState.Pending:
             return "Format check is running";
-        case gi.GitStatusState.Failed:
+        case PrStatusState.Failed:
             return "Formatting errors found";
-        case gi.GitStatusState.Error:
+        case PrStatusState.Error:
             return "Formatting task failed with an error.";
         default:
             return "No formatting errors found";
@@ -319,25 +320,34 @@ function getStatusDescription(status: gi.GitStatusState): string {
 /**
  * An asynchronous function named `setPullRequestStatusAndDetermineShouldFailTask` is used for setting the status for pull requests and determining if the task should fail or not.
  *
- * @param {PullRequestService} pullRequestService - An instance of PullRequestService which is used to handle interactions with the Pull Request API.
+ * @param {IGitProvider} gitProvider - An instance of IGitProvider which is used to handle interactions with the Pull Request API.
  * @param {boolean} formatIssuesExist - It denotes whether issues related with code format exist or not.
  * @param {boolean} failOnFormattingErrors - It signifies whether the formatting errors should cause the function to fail.
  * @param {boolean} setStatusCheck - It signifies whether the status check is to be set or not.
+ * @param {Object | undefined} statusCheckContext - The context for the status check containing name and genre.
  * @returns {Promise<boolean>} - The function returns a promise that resolves to a boolean indicating if the task should fail based on the code format.
  *
  * @description
- * This function makes use of console variable for logging and PullRequestService for setting the pull request status. In case of formatting errors and when set to fail on such errors,
+ * This function makes use of console variable for logging and IGitProvider for setting the pull request status. In case of formatting errors and when set to fail on such errors,
  * the function logs a failure message and subsequently sets the pull request status to 'Failed'. If there are no formatting issues or the function is not set to fail on such issues,
  * the successful log message is printed and the pull request status is set to 'Succeeded'.
  */
 async function setPullRequestStatusAndDetermineShouldFailTask(
-    pullRequestService: PullRequestService,
+    gitProvider: IGitProvider,
     formatIssuesExist: boolean,
     failOnFormattingErrors: boolean,
-    setStatusCheck: boolean): Promise<boolean> {
+    setStatusCheck: boolean,
+    statusCheckContext: { name: string; genre: string } | undefined): Promise<boolean> {
     if (formatIssuesExist) {
-        if (setStatusCheck) {
-            await pullRequestService.updatePullRequestStatus(gi.GitStatusState.Failed, getStatusDescription);
+        if (setStatusCheck && statusCheckContext) {
+            await gitProvider.updatePullRequestStatus(
+                PrStatusState.Failed,
+                getStatusDescription(PrStatusState.Failed),
+                {
+                    name: statusCheckContext.name,
+                    genre: statusCheckContext.genre
+                }
+            );
         }
         if(failOnFormattingErrors){
             console.log(`##vso[task.complete result=Failed;]Code format is incorrect.`);
@@ -348,8 +358,15 @@ async function setPullRequestStatusAndDetermineShouldFailTask(
         }
     } else {
         console.log(`##vso[task.complete result=Succeeded;]Code format is correct.`);
-        if (setStatusCheck) {
-            await pullRequestService.updatePullRequestStatus(gi.GitStatusState.Succeeded, getStatusDescription);
+        if (setStatusCheck && statusCheckContext) {
+            await gitProvider.updatePullRequestStatus(
+                PrStatusState.Succeeded,
+                getStatusDescription(PrStatusState.Succeeded),
+                {
+                    name: statusCheckContext.name,
+                    genre: statusCheckContext.genre
+                }
+            );
         }
         return false;
     }

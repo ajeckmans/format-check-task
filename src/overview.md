@@ -1,1 +1,3 @@
 This extension is designed to validate your code formatting using dotnet format, ensuring that it's up to standard. If it encounters any formatting discrepancies, these issues are conveniently flagged and listed in a comment on your PR. To maintain a clean codebase, consider leveraging this tool before proceeding with the installation of any extensions.
+
+**Now supports GitHub-hosted repositories!** You can run pipelines in Azure DevOps while your source code lives on GitHub. The task automatically detects the Git provider and posts comments and status checks to the correct platform. For GitHub repositories, provide a Personal Access Token (PAT) via the PAT input parameter.

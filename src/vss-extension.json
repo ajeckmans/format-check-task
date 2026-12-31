@@ -14,8 +14,8 @@
         "vso.threads_full"
     ],
     "public": true,
-    "description": "This task uses 'dotnet format' for code compliance validation.",
-    "summary": "The task identifies coding standard issues in PR files using 'dotnet format'. It is vital for maintaining clean and standard compliant code in Azure Repos and Pipelines.",
+    "description": "This task uses 'dotnet format' for code compliance validation. Supports both Azure DevOps Repos and GitHub-hosted repositories.",
+    "summary": "The task identifies coding standard issues in PR files using 'dotnet format'. It is vital for maintaining clean and standard compliant code in Azure Repos, GitHub, and Pipelines.",
     "repository": {
         "type": "git",
         "uri": "https://github.com/ajeckmans/format-check-task"
