@@ -2,7 +2,9 @@ import { IGitApi } from "azure-devops-node-api/GitApi";
 import * as gi from "azure-devops-node-api/interfaces/GitInterfaces";
 import { GitPullRequestCommentThread } from "azure-devops-node-api/interfaces/GitInterfaces";
 import { Settings } from "../types/settings";
+import { PullRequestClient } from "../types/pull-request-client";
 import { BaseGitApiService } from "./base-git-api-service";
+import { GitHubPullRequestService } from "./github-pull-request-service";
 import fetch from 'node-fetch';
 
 /**
@@ -24,7 +26,7 @@ import fetch from 'node-fetch';
  * @method async updateThread(commentThread, existingThreadId) - Asynchronously updates a specific thread of a pull request.
  * @method async createThread(thread) - Asynchronously creates a new thread in a pull request.
  */
-export class PullRequestService {
+export class PullRequestService implements PullRequestClient {
     /**
      * Constructor for PullRequestService.
      *
@@ -234,12 +236,15 @@ export class PullRequestService {
 }
 
 /**
- * The async function `getPullRequestService` initializes the BaseGitApiService with the specified settings and then returns
- * a new instance of the PullRequestService with the BaseGitApiService's GitApi and the specified settings.
+ * Returns the pull request client for the host of the repository: a GitHubPullRequestService for GitHub repositories, or
+ * a PullRequestService using the BaseGitApiService's GitApi for Azure Repos.
  *
  * @param {Settings} settings - An instance of Settings containing project-specific parameters and environment variables.
- * @returns {Promise<PullRequestService>} A promise that resolves to a new instance of PullRequestService.
+ * @returns {Promise<PullRequestClient>} A promise that resolves to the pull request client.
  */
-export async function getPullRequestService(settings: Settings): Promise<PullRequestService> {
+export async function getPullRequestService(settings: Settings): Promise<PullRequestClient> {
+    if (settings.Environment.gitHubPullRequestNumber) {
+        return new GitHubPullRequestService(settings);
+    }
     return new PullRequestService(await BaseGitApiService.getGitApi(), settings);
 }

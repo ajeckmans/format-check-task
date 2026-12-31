@@ -17,7 +17,8 @@
                 "StatusCheck": "INPUT_STATUSCHECK",
                 "StatusCheckName": "INPUT_STATUSCHECKNAME",
                 "StatusCheckGenre": "INPUT_STATUSCHECKGENRE",
-                "ScopeToPullRequest": "INPUT_SCOPETOPULLREQUEST"
+                "ScopeToPullRequest": "INPUT_SCOPETOPULLREQUEST",
+                "gitHubConnection": "INPUT_GITHUBCONNECTION"
             }
         },
         "Node20_1": {
@@ -30,7 +31,8 @@
                 "StatusCheck": "INPUT_STATUSCHECK",
                 "StatusCheckName": "INPUT_STATUSCHECKNAME",
                 "StatusCheckGenre": "INPUT_STATUSCHECKGENRE",
-                "ScopeToPullRequest": "INPUT_SCOPETOPULLREQUEST"
+                "ScopeToPullRequest": "INPUT_SCOPETOPULLREQUEST",
+                "gitHubConnection": "INPUT_GITHUBCONNECTION"
             }
         }
     },
@@ -98,6 +100,14 @@
             "defaultValue": "false",
             "required": false,
             "helpMarkDown": "When checked, the task only considers failures for files in the pull request. E.g., only add comments to files on the PR and fail only for failures for comments in the PR."
+        },
+        {
+            "name": "gitHubConnection",
+            "type": "connectedService:github:OAuth,OAuth2,PersonalAccessToken,InstallationToken,Token",
+            "label": "GitHub Connection",
+            "defaultValue": "",
+            "required": false,
+            "helpMarkDown": "GitHub service connection used to post comments and set the status check. Required when the repository is hosted on GitHub, ignored for Azure Repos."
         }
     ]
 }

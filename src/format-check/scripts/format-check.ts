@@ -9,7 +9,8 @@ interface ExtendedGitChange extends gi.GitChange {
 }
 
 import {PullRequestFileChange, PullRequestFileChanges} from './types/pull-request-file-change';
-import {PullRequestService, getPullRequestService} from './services/pull-request-service';
+import {getPullRequestService} from './services/pull-request-service';
+import {PullRequestClient} from './types/pull-request-client';
 import {AnnotatedReports} from './types/annotated-report';
 import {FormatCheckRunner} from "./services/format-check-runner";
 import {PathNormalizer} from './utils/path-normalizer';
@@ -108,7 +109,7 @@ async function runFormatCheck(settings: Settings): Promise<boolean> {
  * The `getChangedFilesInPR` function retrieves
  * all pull request file changes with respect to their commits it handles.
  *
- * @param {PullRequestService} pullRequestUtils - An instance of PullRequestService to interact with Pull Request API
+ * @param {PullRequestClient} pullRequestUtils - An instance of PullRequestClient to interact with Pull Request API
  * @param {Settings} settings
  * @return {Promise<PullRequestFileChanges>} - Returns a Promise that resolves to an array of file changes.
  * Each record denotes a path, commit id and change type in a file as a result of a commit.
@@ -116,7 +117,7 @@ async function runFormatCheck(settings: Settings): Promise<boolean> {
  * @description
  * Function operates asynchronously, because of the nature of its service calls to GitService and PullRequestService.
  */
-async function getChangedFilesInPR(pullRequestUtils: PullRequestService, settings: Settings): Promise<PullRequestFileChanges> {
+async function getChangedFilesInPR(pullRequestUtils: PullRequestClient, settings: Settings): Promise<PullRequestFileChanges> {
     console.log("Getting the PR commits...");
   
     let pullRequestChanges;
@@ -190,7 +191,7 @@ async function getChangedFilesInPR(pullRequestUtils: PullRequestService, setting
 /**
  * The `updatePullRequestThreads` function updates the pull request comment threads based on given format check reports.
  *
- * @param {PullRequestService} pullRequestService - An instance of PullRequestService to interact with the Pull Request API.
+ * @param {PullRequestClient} pullRequestService - An instance of PullRequestClient to interact with the Pull Request API.
  * @param {AnnotatedReports} reports - AnnotatedReports object containing information about every commit that contains formatting issues.
  *
  * @returns {Promise<void>} - Returns a Promise that will be fulfilled after all the pull request comment threads have been updated.
@@ -202,7 +203,7 @@ async function getChangedFilesInPR(pullRequestUtils: PullRequestService, setting
  * Lastly, it also closes threads for resolved issues.
  */
 async function updatePullRequestThreads(
-    pullRequestService: PullRequestService,
+    pullRequestService: PullRequestClient,
     reports: AnnotatedReports): Promise<void> {
     console.log("Fetching existing threads.");
     const existingThreads = await pullRequestService.getThreads();
@@ -264,7 +265,7 @@ async function updatePullRequestThreads(
 /**
  * Asynchronously marks threads that were previously marked as resolved now as closed.
  *
- * @param {PullRequestService} pullRequestService - An instance of PullRequestService to interact with the Pull Request API.
+ * @param {PullRequestClient} pullRequestService - An instance of PullRequestClient to interact with the Pull Request API.
  * @param {gi.GitPullRequestCommentThread[]} existingThreads - The current set of existing pull request comment threads.
  * @param {string[]} activeIssuesContent - The content of comments that have active issues.
  *
@@ -274,7 +275,7 @@ async function updatePullRequestThreads(
  * contents of active issues. If a particular threads content does not match, it is considered as resolved and hence marked as closed.
  */
 async function markResolvedThreadsAsClosed(
-    pullRequestService: PullRequestService,
+    pullRequestService: PullRequestClient,
     existingThreads: gi.GitPullRequestCommentThread[],
     activeIssuesContent: string[]) {
     for (const existingThread of existingThreads.filter(thread => thread.comments?.some(comment => comment.content?.startsWith(commentPreamble)))) {
@@ -319,7 +320,7 @@ function getStatusDescription(status: gi.GitStatusState): string {
 /**
  * An asynchronous function named `setPullRequestStatusAndDetermineShouldFailTask` is used for setting the status for pull requests and determining if the task should fail or not.
  *
- * @param {PullRequestService} pullRequestService - An instance of PullRequestService which is used to handle interactions with the Pull Request API.
+ * @param {PullRequestClient} pullRequestService - An instance of PullRequestClient which is used to handle interactions with the Pull Request API.
  * @param {boolean} formatIssuesExist - It denotes whether issues related with code format exist or not.
  * @param {boolean} failOnFormattingErrors - It signifies whether the formatting errors should cause the function to fail.
  * @param {boolean} setStatusCheck - It signifies whether the status check is to be set or not.
@@ -331,7 +332,7 @@ function getStatusDescription(status: gi.GitStatusState): string {
  * the successful log message is printed and the pull request status is set to 'Succeeded'.
  */
 async function setPullRequestStatusAndDetermineShouldFailTask(
-    pullRequestService: PullRequestService,
+    pullRequestService: PullRequestClient,
     formatIssuesExist: boolean,
     failOnFormattingErrors: boolean,
     setStatusCheck: boolean): Promise<boolean> {

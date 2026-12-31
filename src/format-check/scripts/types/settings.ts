@@ -15,6 +15,26 @@ export interface Settings {
 }
 
 /**
+ * Reads the access token of the GitHub service connection selected in the `gitHubConnection` input.
+ * The agent exposes the connection's credentials as JSON in ENDPOINT_AUTH_<connection id>.
+ */
+const getGitHubToken = (): string => {
+    const connectionId = process.env.INPUT_GITHUBCONNECTION;
+    if (!connectionId) {
+        throw new Error("The repository is hosted on GitHub. Set the gitHubConnection input to a GitHub service connection.");
+    }
+
+    const authorization = JSON.parse(process.env[`ENDPOINT_AUTH_${connectionId}`] || '{}');
+    // The casing of the parameter name depends on the authorization scheme
+    const token = Object.entries<string>(authorization.parameters ?? {})
+        .find(([name]) => name.toLowerCase() === 'accesstoken')?.[1];
+    if (!token) {
+        throw new Error(`The GitHub service connection does not provide an access token (scheme: ${authorization.scheme}).`);
+    }
+    return token;
+};
+
+/**
  * Returns an object of type `Settings` populated from environment variables.
  *
  * @function getSettings
@@ -30,6 +50,8 @@ export const getSettings = (): Settings => {
         process.exit(0);
     }
 
+    const isGitHub = process.env.BUILD_REPOSITORY_PROVIDER === 'GitHub';
+
     const settings: Settings = {
         Environment: {
             orgUrl: process.env.SYSTEM_TEAMFOUNDATIONCOLLECTIONURI || (() => {
@@ -42,6 +64,10 @@ export const getSettings = (): Settings => {
                 throw new Error("SYSTEM_TEAMPROJECTID is not set.");
             })(),
             pullRequestId: pullRequestId,
+            // For GitHub, SYSTEM_PULLREQUEST_PULLREQUESTID is a global id. The GitHub API needs the number within the repository.
+            gitHubPullRequestNumber: isGitHub ? parseInt(process.env.SYSTEM_PULLREQUEST_PULLREQUESTNUMBER!, 10) || (() => {
+                throw new Error("SYSTEM_PULLREQUEST_PULLREQUESTNUMBER is not set.");
+            })() : undefined,
             token: process.env.SYSTEM_ACCESSTOKEN!,
             sourcesDirectory: process.env.BUILD_SOURCESDIRECTORY || (() => {
                 throw new Error("BUILD_SOURCESDIRECTORY is not set.");
@@ -65,7 +91,7 @@ export const getSettings = (): Settings => {
                     genre: process.env.INPUT_STATUSCHECKGENRE,
                 } : undefined,
             scopeToPullRequest: process.env.INPUT_SCOPETOPULLREQUEST === 'true',
-            token: process.env.INPUT_PAT || process.env.SYSTEM_ACCESSTOKEN || (() => {
+            token: isGitHub ? getGitHubToken() : process.env.INPUT_PAT || process.env.SYSTEM_ACCESSTOKEN || (() => {
                 throw new Error("Token is not set.");
             })()
         }
