@@ -10,7 +10,9 @@ async function main() {
     // If the settings indicate that it's not a PR request build, the program will exit.
     const settings = getSettings();
 
-    await BaseGitApiService.init(settings);
+    if (!settings.Environment.gitHubPullRequestNumber) {
+        await BaseGitApiService.init(settings);
+    }
 
     const shouldFail = await runFormatCheck(settings);
 

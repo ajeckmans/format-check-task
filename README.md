@@ -32,6 +32,7 @@ The task has several configurable parameters:
 - **StatusCheckName**: (Optional, default: "format check") Name of the status check in the PR for formatting errors.
 - **StatusCheckGenre**: (Optional, default: "formatting") Genre of the status check in the PR for formatting errors.
 - **ScopeToPullRequest**: (Optional, default: false) When checked, the task only considers failures for files in the pull request. Additionally, it will only report formatting issues on lines that have been changed in the pull request, which is particularly useful for files with conditional compilation blocks or other platform-specific code.
+- **gitHubConnection**: (Required for GitHub repositories) Name of the GitHub service connection used to post comments and set the status check. Ignored for Azure Repos.
 
 ## How to Use
 
@@ -65,6 +66,18 @@ The task has several configurable parameters:
    When `ScopeToPullRequest` is set to true, the task will also only report formatting issues on lines that have been changed in the pull request, which is particularly useful for files with conditional compilation blocks or other platform-specific code.
 
    **Note:** Ensure the job running the task has rights to use the OAuth token and that the user running the build has the 'Contribute to Pull Requests' permission.
+
+   **GitHub repositories:** When the pipeline builds a repository hosted on GitHub, `System.AccessToken` has no access to the pull request. Set `gitHubConnection` to a GitHub service connection instead:
+   ```yaml
+   - task: FormatCheck@1
+     inputs:
+       SolutionPath: '$(Build.SourcesDirectory)'
+       gitHubConnection: 'my-github-connection'
+   ```
+
+   The connection needs write access to pull requests and commit statuses. There are two differences from Azure Repos:
+   - GitHub only accepts comments on lines that are part of the diff. Issues on other lines are logged as pipeline warnings.
+   - Comments for resolved issues are deleted instead of closed.
 
 2. **During pipeline operation**, the task will examine your code and highlight formatting issues using dotnet.
 
